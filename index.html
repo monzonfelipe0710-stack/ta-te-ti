@@ -61,6 +61,10 @@
       margin: 20px auto;
       justify-content: center;
     }
+    .board.not-ready {
+      pointer-events: none;
+      opacity: 0.55;
+    }
     .cell {
       background: #f8f9fa;
       border-radius: 12px;
@@ -115,7 +119,7 @@
     <h1>Ta-Te-Ti</h1>
     <p style="color: #6c757d;">Humano (X) vs IA (O)</p>
     <div class="status" id="status">Cargando modelo...</div>
-    <div class="board" id="board">
+    <div class="board not-ready" id="board">
       <div class="cell" data-index="0"></div>
       <div class="cell" data-index="1"></div>
       <div class="cell" data-index="2"></div>
@@ -131,6 +135,7 @@
   </div>
   <script>
     let model = null;
+    let modelReady = false;
     let board = Array(9).fill(0);
     let currentPlayer = 'X';
     let gameOver = false;
@@ -146,17 +151,28 @@
     const AI = -1;
 
     async function loadModel() {
+      modelReady = false;
+      boardEl.classList.add('not-ready');
       try {
         modelStatusEl.textContent = 'Preparando modelo...';
         const weightData = Uint8Array.from(atob(MODEL_WEIGHTS_BASE64), c => c.charCodeAt(0)).buffer;
-        const handler = tf.io.fromMemory(MODEL_TOPOLOGY, WEIGHT_SPECS, weightData);
+        const handler = tf.io.fromMemory(
+          { modelTopology: MODEL_TOPOLOGY, weightSpecs: WEIGHT_SPECS, format: 'layers-model' },
+          weightData
+        );
         model = await tf.loadLayersModel(handler);
-        modelStatusEl.textContent = 'Modelo cargado correctamente';
+        modelReady = true;
+        boardEl.classList.remove('not-ready');
+        modelStatusEl.textContent = 'Modelo cargado (sin servidor, funciona con file://)';
         statusEl.textContent = 'Tu turno - Haz clic en una celda (X)';
         return true;
       } catch (e) {
+        model = null;
+        modelReady = false;
+        boardEl.classList.add('not-ready');
         modelStatusEl.textContent = 'Error al cargar modelo: ' + e.message;
-        statusEl.textContent = 'Error al cargar la IA';
+        statusEl.textContent = 'Error al cargar la IA. Recarga la página.';
+        console.error(e);
         return false;
       }
     }
@@ -204,6 +220,10 @@
 
     async function aiMove() {
       if (gameOver || aiThinking) return;
+      if (!modelReady || !model) {
+        statusEl.textContent = 'Espera a que la IA termine de cargar...';
+        return;
+      }
       aiThinking = true;
       cells.forEach(c => c.classList.add('loading'));
       statusEl.textContent = 'IA está pensando...';
@@ -259,6 +279,10 @@
       const cell = e.currentTarget;
       const idx = parseInt(cell.dataset.index);
 
+      if (!modelReady || !model) {
+        statusEl.textContent = 'Espera a que la IA termine de cargar...';
+        return;
+      }
       if (gameOver || aiThinking || board[idx] !== 0 || currentPlayer !== 'X') return;
 
       board[idx] = HUMAN;
@@ -303,7 +327,7 @@
     cells.forEach(cell => cell.addEventListener('click', handleCellClick));
     resetBtn.addEventListener('click', resetGame);
 
-    loadModel();
+    loadModel().catch(err => console.error(err));
   </script>
 </body>
 </html>
