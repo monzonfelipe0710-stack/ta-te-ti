@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Ta-Te-Ti con IA</title>
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@3.0.0/dist/tf.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: #333;
+    }
+    .container {
+      background: white;
+      border-radius: 20px;
+      padding: 40px;
+      box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+      text-align: center;
+    }
+    h1 {
+      font-size: 2.5rem;
+      margin-bottom: 10px;
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .status {
+      font-size: 1.3rem;
+      margin: 15px 0;
+      padding: 10px;
+      border-radius: 10px;
+      background: #f0f0f0;
+      min-height: 50px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .board {
+      display: grid;
+      grid-template-columns: repeat(3, 120px);
+      grid-template-rows: repeat(3, 120px);
+      gap: 8px;
+      margin: 20px auto;
+      justify-content: center;
+    }
+    .cell {
+      background: #f8f9fa;
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 4rem;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.2s;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+      user-select: none;
+    }
+    .cell:hover:not(.taken):not(.game-over) {
+      background: #e9ecef;
+      transform: scale(1.05);
+    }
+    .cell.taken, .cell.game-over { cursor: default; }
+    .cell.x { color: #667eea; }
+    .cell.o { color: #764ba2; }
+    .cell.winner {
+      background: #d4edda !important;
+      animation: pulse 0.5s ease-in-out infinite alternate;
+    }
+    @keyframes pulse {
+      from { transform: scale(1); }
+      to { transform: scale(1.08); }
+    }
+    .cell.loading { opacity: 0.7; cursor: wait; }
+    button {
+      margin-top: 20px;
+      padding: 12px 40px;
+      font-size: 1.1rem;
+      border: none;
+      border-radius: 50px;
+      background: linear-gradient(135deg, #667eea, #764ba2);
+      color: white;
+      cursor: pointer;
+      transition: transform 0.2s;
+      font-weight: 600;
+    }
+    button:hover { transform: translateY(-2px); }
+    .model-status {
+      font-size: 0.85rem;
+      color: #6c757d;
+      margin-top: 15px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Ta-Te-Ti</h1>
+    <p style="color: #6c757d;">Humano (X) vs IA (O)</p>
+    <div class="status" id="status">Cargando modelo...</div>
+    <div class="board" id="board">
+      <div class="cell" data-index="0"></div>
+      <div class="cell" data-index="1"></div>
+      <div class="cell" data-index="2"></div>
+      <div class="cell" data-index="3"></div>
+      <div class="cell" data-index="4"></div>
+      <div class="cell" data-index="5"></div>
+      <div class="cell" data-index="6"></div>
+      <div class="cell" data-index="7"></div>
+      <div class="cell" data-index="8"></div>
+    </div>
+    <button id="resetBtn">Reiniciar</button>
+    <div class="model-status" id="modelStatus">Inicializando...</div>
+  </div>
+  <script>
+    let model = null;
+    let board = Array(9).fill(0);
+    let currentPlayer = 'X';
+    let gameOver = false;
+    let aiThinking = false;
+
+    const boardEl = document.getElementById('board');
+    const statusEl = document.getElementById('status');
+    const modelStatusEl = document.getElementById('modelStatus');
+    const cells = document.querySelectorAll('.cell');
+    const resetBtn = document.getElementById('resetBtn');
+
+    const HUMAN = 1;
+    const AI = -1;
+
+    async function loadModel() {
+      try {
+        modelStatusEl.textContent = 'Cargando modelo desde model/ttt_model.json...';
+        model = await tf.loadLayersModel('model/ttt_model.json');
+        modelStatusEl.textContent = 'Modelo cargado correctamente';
+        statusEl.textContent = 'Tu turno - Haz clic en una celda (X)';
+        return true;
+      } catch (e) {
+        modelStatusEl.textContent = 'Error al cargar modelo: ' + e.message;
+        statusEl.textContent = 'Error al cargar la IA';
+        return false;
+      }
+    }
+
+    function checkWinner(b) {
+      const lines = [
+        [0,1,2], [3,4,5], [6,7,8],
+        [0,3,6], [1,4,7], [2,5,8],
+        [0,4,8], [2,4,6]
+      ];
+      for (const [a,bc,c] of lines) {
+        if (b[a] !== 0 && b[a] === b[bc] && b[a] === b[c]) {
+          return { winner: b[a], line: [a, bc, c] };
+        }
+      }
+      if (b.every(v => v !== 0)) return { winner: 0, line: null };
+      return { winner: null, line: null };
+    }
+
+    function renderBoard() {
+      cells.forEach((cell, i) => {
+        cell.textContent = '';
+        cell.className = 'cell';
+        if (board[i] === 1) {
+          cell.textContent = 'X';
+          cell.classList.add('taken', 'x');
+        } else if (board[i] === -1) {
+          cell.textContent = 'O';
+          cell.classList.add('taken', 'o');
+        }
+      });
+    }
+
+    function highlightWinners(line) {
+      if (!line) return;
+      line.forEach(idx => {
+        cells[idx].classList.add('winner');
+        cells[idx].classList.add('game-over');
+      });
+    }
+
+    function getEmptyIndices(b) {
+      return b.map((v, i) => v === 0 ? i : -1).filter(i => i !== -1);
+    }
+
+    async function aiMove() {
+      if (gameOver || aiThinking) return;
+      aiThinking = true;
+      cells.forEach(c => c.classList.add('loading'));
+      statusEl.textContent = 'IA está pensando...';
+
+      await tf.nextFrame();
+
+      const input = tf.tensor2d([board], [1, 9]);
+      const predictions = model.predict(input);
+      const probs = await predictions.data();
+      predictions.dispose();
+      input.dispose();
+
+      const empty = getEmptyIndices(board);
+      let bestIdx = -1;
+      let bestProb = -Infinity;
+      for (const i of empty) {
+        if (probs[i] > bestProb) {
+          bestProb = probs[i];
+          bestIdx = i;
+        }
+      }
+
+      if (bestIdx === -1 || isNaN(bestProb)) {
+        bestIdx = empty[Math.floor(Math.random() * empty.length)];
+      }
+
+      board[bestIdx] = AI;
+      currentPlayer = 'X';
+      renderBoard();
+      cells.forEach(c => c.classList.remove('loading'));
+      aiThinking = false;
+
+      const result = checkWinner(board);
+      if (result.winner !== null) {
+        gameOver = true;
+        cells.forEach(c => c.classList.add('game-over'));
+        if (result.winner === AI) {
+          statusEl.textContent = '¡Ganó la IA (O)!';
+          highlightWinners(result.line);
+        } else if (result.winner === HUMAN) {
+          statusEl.textContent = '¡Ganaste (X)!';
+          highlightWinners(result.line);
+        } else {
+          statusEl.textContent = '¡Empate!';
+        }
+        return;
+      }
+
+      statusEl.textContent = 'Tu turno - Haz clic en una celda (X)';
+    }
+
+    function handleCellClick(e) {
+      const cell = e.currentTarget;
+      const idx = parseInt(cell.dataset.index);
+
+      if (gameOver || aiThinking || board[idx] !== 0 || currentPlayer !== 'X') return;
+
+      board[idx] = HUMAN;
+      currentPlayer = 'O';
+      renderBoard();
+
+      const result = checkWinner(board);
+      if (result.winner !== null) {
+        gameOver = true;
+        cells.forEach(c => c.classList.add('game-over'));
+        if (result.winner === HUMAN) {
+          statusEl.textContent = '¡Ganaste (X)!';
+          highlightWinners(result.line);
+        } else if (result.winner === AI) {
+          statusEl.textContent = '¡Ganó la IA (O)!';
+          highlightWinners(result.line);
+        } else {
+          statusEl.textContent = '¡Empate!';
+        }
+        return;
+      }
+
+      if (getEmptyIndices(board).length === 0) {
+        gameOver = true;
+        cells.forEach(c => c.classList.add('game-over'));
+        statusEl.textContent = '¡Empate!';
+        return;
+      }
+
+      aiMove();
+    }
+
+    function resetGame() {
+      board = Array(9).fill(0);
+      currentPlayer = 'X';
+      gameOver = false;
+      aiThinking = false;
+      renderBoard();
+      statusEl.textContent = 'Tu turno - Haz clic en una celda (X)';
+    }
+
+    cells.forEach(cell => cell.addEventListener('click', handleCellClick));
+    resetBtn.addEventListener('click', resetGame);
+
+    loadModel();
+  </script>
+</body>
+</html>
